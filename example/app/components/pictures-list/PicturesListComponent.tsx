@@ -1,26 +1,15 @@
 ﻿import { observer } from "mobx-react";
 import React from "react";
-import { injectFromApp } from "../../App";
-import { IPicturesStore } from "../../stores/PicturesStore";
+import { useAppStores } from "../../App";
 import { PicturesListPictureComponent } from "./PicturesListPictureComponent";
 
-export interface IPicturesListComponentProps {
-    picturesStore?: IPicturesStore
-}
+export const PicturesListComponent: React.FC = observer(() => {
+    const { picturesStore } = useAppStores();
+    const { pictureIds } = picturesStore;
 
-@injectFromApp<IPicturesListComponentProps>(stores => ({
-    picturesStore: stores.picturesStore
-}))
-@observer
-export class PicturesListComponent extends React.Component<IPicturesListComponentProps> {
-
-    render() {
-        const { pictureIds } = this.props.picturesStore!;
-
-        return <div className="pure-g">
-            {
-                pictureIds.map(pictureId => <PicturesListPictureComponent pictureId={ pictureId } />)
-            }
-        </div>;
-    }
-}
+    return <div className="pure-g">
+        {
+            pictureIds.map(pictureId => <PicturesListPictureComponent key={ pictureId } pictureId={ pictureId }/>)
+        }
+    </div>;
+});

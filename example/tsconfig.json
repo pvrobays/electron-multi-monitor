@@ -1,20 +1,17 @@
 ﻿{
   "compilerOptions": {
-    "emitDecoratorMetadata": true,
     "esModuleInterop": true,
-    "experimentalDecorators": true,
     "forceConsistentCasingInFileNames": true,
-    "jsx": "react",
-    "module": "commonjs",
-    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "noImplicitAny": false,
     "outDir": "dist",
     "removeComments": false,
     "skipLibCheck": true,
     "sourceMap": false,
     "strictNullChecks": true,
-    "suppressImplicitAnyIndexErrors": true,
-    "target": "ESNext",
+    "target": "ES2022",
     "typeRoots": [
       "../node_modules/@types",
       "../src/types",
@@ -22,7 +19,8 @@
     ]
   },
   "exclude": [
-    "app"
+    "app",
+    "dist"
   ],
   "include": [
     "./"

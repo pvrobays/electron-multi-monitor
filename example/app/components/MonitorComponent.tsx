@@ -14,7 +14,7 @@ export class MonitorComponent extends React.Component<IMonitorComponentProps> {
     render() {
         const { rank, numberOfMonitors } = this.props;
 
-        let monitorComponent: JSX.Element;
+        let monitorComponent: React.JSX.Element;
         switch (rank) {
             // Choose which monitor should show which component...
             case 1:

@@ -1,7 +1,7 @@
 ﻿const path = require('path');
 
 module.exports = {
-    entry: './index.tsx',
+    entry: './Index.tsx',
     module: {
         rules: [
             {
