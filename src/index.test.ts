@@ -2,6 +2,7 @@
 import path from "path";
 
 const ipcListeners = new Map<string, (...args: any[]) => void>();
+let nextWebContentsId = 1;
 
 class MockBrowserWindow extends EventEmitter {
     public webContents: EventEmitter & {
@@ -19,7 +20,7 @@ class MockBrowserWindow extends EventEmitter {
         super();
         this.options = options;
         const wc = new EventEmitter() as any;
-        wc.id = Math.floor(Math.random() * 100000) + 1;
+        wc.id = nextWebContentsId++;
         wc.getURL = jest.fn(() => "file:///app/index.html");
         wc.setWindowOpenHandler = jest.fn((handler: any) => {
             wc.windowOpenHandler = handler;
@@ -90,6 +91,30 @@ describe("ElectronMultiMonitor", () => {
         await expect(emm.ready).resolves.toBe(emm);
         expect(onReady).toHaveBeenCalledWith(emm);
     });
+
+    test("deduplicates repeated registrations of the same window and orders by MM-other index", async () => {
+        const mainWin = {} as Window;
+        const emm = new ElectronMultiMonitor(mainWin, 3);
+
+        const body0 = { id: "body-0" } as unknown as HTMLElement;
+        const body1 = { id: "body-1" } as unknown as HTMLElement;
+        const win0 = { name: "MM-other-0", document: { body: body0 } } as unknown as Window;
+        const win1 = { name: "MM-other-1", document: { body: body1 } } as unknown as Window;
+
+        // Register win1 first, then duplicate win1 — should not mark ready early
+        emm.registerOtherMonitor(win1);
+        emm.registerOtherMonitor(win1);
+        expect(emm.otherMonitors).toHaveLength(1);
+        expect(emm.isReady).toBe(false);
+
+        // Register win0 second — should mark ready and sort [win0, win1]
+        emm.registerOtherMonitor(win0);
+        expect(emm.isReady).toBe(true);
+        expect(emm.otherMonitors).toHaveLength(2);
+        expect(emm.otherMonitors[0].window).toBe(win0);
+        expect(emm.otherMonitors[1].window).toBe(win1);
+        await expect(emm.ready).resolves.toBe(emm);
+    });
 });
 
 describe("MonitorFactory", () => {
@@ -118,9 +143,12 @@ describe("MonitorFactory", () => {
 });
 
 describe("MultiMonitor", () => {
-    test("rejects numberOfMonitors < 1", async () => {
+    test("rejects non-integer and < 1 numberOfMonitors", async () => {
         const mm = new MultiMonitor(new MonitorFactory());
-        await expect(mm.openUrl("file:///index.html", 0)).rejects.toThrow("numberOfMonitors should be at least 1");
+        await expect(mm.openUrl("file:///index.html", 0)).rejects.toThrow("numberOfMonitors should be an integer and at least 1");
+        await expect(mm.openUrl("file:///index.html", -2)).rejects.toThrow("numberOfMonitors should be an integer and at least 1");
+        await expect(mm.openUrl("file:///index.html", 1.5)).rejects.toThrow("numberOfMonitors should be an integer and at least 1");
+        await expect(mm.openUrl("file:///index.html", Number.NaN)).rejects.toThrow("numberOfMonitors should be an integer and at least 1");
     });
 
     test("opens main and other windows using setWindowOpenHandler and did-create-window", async () => {
@@ -165,24 +193,116 @@ describe("MultiMonitor", () => {
         ipcHandler!(childEvent);
         expect(childEvent.returnValue).toBeUndefined();
 
-        // Verify unrelated window.open frames are allowed without overriding options
+        // Verify unrelated window.open frames are allowed with hardened webPreferences
         const unrelatedResponse = createdMain.webContents.windowOpenHandler!({
             url: "https://picsum.photos/",
             frameName: "another"
         });
-        expect(unrelatedResponse).toEqual({ action: "allow" });
+        expect(unrelatedResponse).toEqual({
+            action: "allow",
+            overrideBrowserWindowOptions: {
+                webPreferences: {
+                    contextIsolation: true,
+                    nodeIntegration: false,
+                    sandbox: true
+                }
+            }
+        });
 
-        // Verify will-navigate on child forwards to main monitor after dom-ready
+        // Verify will-navigate on child forwards to main monitor after dom-ready and handles loadURL rejection
+        const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+        createdMain.loadURL.mockRejectedValueOnce(new Error("ERR_ABORTED"));
         childWindow.webContents.emit("dom-ready");
         const navEvent = { preventDefault: jest.fn() };
         childWindow.webContents.emit("will-navigate", navEvent, "https://example.com");
         expect(navEvent.preventDefault).toHaveBeenCalled();
         expect(createdMain.loadURL).toHaveBeenCalledWith("https://example.com");
+        await Promise.resolve();
+        expect(errorSpy).toHaveBeenCalled();
+        errorSpy.mockRestore();
 
         // Verify destroyAllMonitors cleans up cleanly even if one window is already destroyed
         childWindow.destroy();
         mm.destroyAllMonitors();
         expect(mm.monitors).toHaveLength(0);
         expect(createdMain.isDestroyed()).toBe(true);
+    });
+
+    test("re-opening via openUrl replaces previous monitors, cleans IPC registry, and ignores stale events", async () => {
+        const factory = new MonitorFactory();
+        const createdMains: Array<MockBrowserWindow & MainMonitor> = [];
+        jest.spyOn(factory, "createMain").mockImplementation((n) => {
+            const main = new MainMonitor(n, { webPreferences: {} }) as unknown as MockBrowserWindow & MainMonitor;
+            createdMains.push(main);
+            return main;
+        });
+
+        const mm = new MultiMonitor(factory);
+        await mm.openUrl("file:///app/one.html", 1);
+        const firstMain = createdMains[0];
+
+        await mm.openUrl("file:///app/two.html", 1);
+        const secondMain = createdMains[1];
+
+        expect(firstMain.isDestroyed()).toBe(true);
+        expect(secondMain.isDestroyed()).toBe(false);
+        expect(mm.monitors).toEqual([secondMain]);
+
+        const ipcHandler = ipcListeners.get(IPC_GET_NUMBER_OF_OTHERS_TO_OPEN)!;
+        const firstEvent: any = { sender: { id: firstMain.webContents.id } };
+        ipcHandler(firstEvent);
+        expect(firstEvent.returnValue).toBeUndefined();
+
+        const secondEvent: any = { sender: { id: secondMain.webContents.id } };
+        ipcHandler(secondEvent);
+        expect(secondEvent.returnValue).toBe(0);
+
+        // Stale did-create-window from old main monitor should not mutate new session
+        const staleChild = new MockBrowserWindow();
+        firstMain.webContents.emit("did-create-window", staleChild, {
+            url: "file:///app/one.html",
+            frameName: "MM-other-0"
+        });
+        expect(mm.monitors).toEqual([secondMain]);
+    });
+
+    test("openUrl does not deadlock when an early child window closes before all children are created", async () => {
+        const factory = new MonitorFactory();
+        jest.spyOn(factory, "createMain").mockImplementation((n) => {
+            const main = new MainMonitor(n, { webPreferences: {} }) as unknown as MockBrowserWindow & MainMonitor;
+            main.loadURL.mockImplementation(async () => {
+                const child0 = new MockBrowserWindow();
+                main.webContents.emit("did-create-window", child0, {
+                    url: "file:///app/index.html",
+                    frameName: "MM-other-0"
+                });
+                // Close child0 before child1 is created
+                child0.destroy();
+
+                const child1 = new MockBrowserWindow();
+                main.webContents.emit("did-create-window", child1, {
+                    url: "file:///app/index.html",
+                    frameName: "MM-other-1"
+                });
+            });
+            return main;
+        });
+
+        const mm = new MultiMonitor(factory);
+        await mm.openUrl("file:///app/index.html", 3);
+        expect(mm.monitors).toHaveLength(2); // main + surviving child1
+    });
+
+    test("openUrl propagates loadURL failure without leaking pending checks", async () => {
+        const factory = new MonitorFactory();
+        jest.spyOn(factory, "createMain").mockImplementation((n) => {
+            const main = new MainMonitor(n, { webPreferences: {} }) as unknown as MockBrowserWindow & MainMonitor;
+            main.loadURL.mockRejectedValueOnce(new Error("ERR_FILE_NOT_FOUND"));
+            return main;
+        });
+
+        const mm = new MultiMonitor(factory);
+        await expect(mm.openUrl("file:///missing.html", 2)).rejects.toThrow("ERR_FILE_NOT_FOUND");
+        expect((mm as any)._pendingOtherMonitorChecks).toHaveLength(0);
     });
 });

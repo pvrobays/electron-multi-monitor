@@ -25,4 +25,6 @@ import { AppFactory } from "./AppFactory";
 
     const rootElement = document.getElementById("root") ?? document.body;
     createRoot(rootElement).render(<AppComponent app={ app }/>);
-})();
+})().catch((err) => {
+    console.error("Failed to initialize multi-monitor app:", err);
+});

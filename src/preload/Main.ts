@@ -1,6 +1,6 @@
 ﻿import { ipcRenderer } from "electron";
 import { ElectronMultiMonitor } from "../browser/ElectronMultiMonitor";
-import { IPC_GET_NUMBER_OF_OTHERS_TO_OPEN } from "../ipc/channels";
+import { IPC_GET_NUMBER_OF_OTHERS_TO_OPEN, OTHER_FRAME_PREFIX } from "../ipc/channels";
 
 console.warn("Loading preload/Main.js...");
 
@@ -15,9 +15,9 @@ if (typeof numberOfOthersToOpen === "number") {
 
     const { href } = window.location;
     for (let i = 0; i < numberOfOthersToOpen; i++) {
-        window.open(href, `MM-other-${ i }`);
+        window.open(href, `${ OTHER_FRAME_PREFIX }-${ i }`);
     }
-} else {
+} else if (window.name.startsWith(OTHER_FRAME_PREFIX)) {
     console.log("🔳 Other monitor");
 
     const register = () => {

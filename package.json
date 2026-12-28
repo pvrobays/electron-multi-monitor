@@ -41,6 +41,9 @@
   "files": [
     "dist/*"
   ],
+  "peerDependencies": {
+    "electron": ">=22.0.0"
+  },
   "devDependencies": {
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",

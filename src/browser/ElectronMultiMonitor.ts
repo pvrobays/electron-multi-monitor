@@ -1,4 +1,5 @@
-﻿import { IOtherMonitor, OtherMonitor } from "./OtherMonitor";
+﻿import { OTHER_FRAME_NAME_REGEX } from "../ipc/channels";
+import { IOtherMonitor, OtherMonitor } from "./OtherMonitor";
 
 export interface IElectronMultiMonitor {
     readonly mainWindow: Window;
@@ -48,9 +49,26 @@ export class ElectronMultiMonitor implements IElectronMultiMonitor {
         }
     }
 
+    private static getMonitorOrderIndex(win: Window): number | null {
+        const name = typeof win.name === "string" ? win.name : "";
+        const match = name.match(OTHER_FRAME_NAME_REGEX);
+        return match ? Number(match[1]) : null;
+    }
+
     registerOtherMonitor(window: Window): Window {
+        if (this.otherMonitors.some(monitor => monitor.window === window)) {
+            return this.mainWindow;
+        }
+
         const otherMonitor = new OtherMonitor(window);
         this.otherMonitors.push(otherMonitor);
+
+        if (this.otherMonitors.every(monitor => ElectronMultiMonitor.getMonitorOrderIndex(monitor.window) !== null)) {
+            this.otherMonitors.sort((a, b) =>
+                (ElectronMultiMonitor.getMonitorOrderIndex(a.window) as number)
+                - (ElectronMultiMonitor.getMonitorOrderIndex(b.window) as number)
+            );
+        }
 
         if (this.otherMonitors.length >= this.numberOfMonitors - 1) {
             this.markReady();
