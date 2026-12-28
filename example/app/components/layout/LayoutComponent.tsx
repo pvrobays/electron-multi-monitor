@@ -1,9 +1,9 @@
 ﻿import React from "react";
 
-export interface ILayoutComponentProps {
+export type ILayoutComponentProps = React.PropsWithChildren<{
     rank: number;
     numberOfMonitors: number;
-}
+}>;
 
 /**
  * General Layout component which will be shown on each monitor

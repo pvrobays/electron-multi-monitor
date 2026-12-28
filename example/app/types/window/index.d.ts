@@ -1,13 +1,15 @@
 ﻿interface Window {
-    electronMultiMonitor: IElectronMultiMonitor
+    electronMultiMonitor?: IElectronMultiMonitor;
+    app?: unknown;
 }
 
 interface IElectronMultiMonitor {
     readonly mainWindow: Window;
     readonly otherMonitors: IOtherMonitor[];
     readonly numberOfMonitors: number;
-
-    // registerOtherMonitor(window: Window): Window;
+    readonly isReady: boolean;
+    readonly ready: Promise<IElectronMultiMonitor>;
+    onReady?: (electronMultiMonitor: IElectronMultiMonitor) => void;
 }
 
 interface IOtherMonitor {

@@ -5,7 +5,7 @@ import { MainMonitor } from "./MainMonitor";
 export interface IMonitorFactory {
     createMain(numberOfOthersToOpen: number): MainMonitor;
 
-    updateOptions(options: BrowserWindowConstructorOptions): void;
+    createOtherOptions(index: number): BrowserWindowConstructorOptions;
 }
 
 export class MonitorFactory implements IMonitorFactory {
@@ -13,9 +13,8 @@ export class MonitorFactory implements IMonitorFactory {
     createMain(numberOfOthersToOpen: number): MainMonitor {
         const rank = 0;
         const browserWindowOptions: BrowserWindowConstructorOptions = {
-            // show: false,
             x: 0,
-            y: 0, //TODO: make the webapp itself change the bounds of the window
+            y: 0,
             width: 1280,
             height: 1024,
             minWidth: 600,
@@ -26,28 +25,35 @@ export class MonitorFactory implements IMonitorFactory {
             backgroundColor: "#FFFFFF",
             title: `Multi Monitor #${ rank }`,
             webPreferences: {
-                contextIsolation: false, //TODO: find fix for window.opener? Create our own Html file?
+                contextIsolation: false,
                 nodeIntegration: false,
-                preload: path.join(__dirname, "../preload/Main.js"),
-                nativeWindowOpen: true,
-                affinity: "MULTI-MONITOR",
-                enableRemoteModule: true //TODO: try to remove this by using IPC calls
+                sandbox: false,
+                preload: path.join(__dirname, "../preload/Main.js")
             }
         };
 
-        const monitor = new MainMonitor(numberOfOthersToOpen, browserWindowOptions);
-
-        return monitor;
+        return new MainMonitor(numberOfOthersToOpen, browserWindowOptions);
     }
 
-    updateOptions(options: BrowserWindowConstructorOptions) {
-        if (!options.webPreferences)
-            throw new Error("webPreferences of the new pop-up window are undefined");
-        
-        options.webPreferences.preload = path.join(__dirname, './preload/Other.js');
-        options.webPreferences.nativeWindowOpen = true;
-        options.webPreferences.affinity = 'MULTI-MONITOR';
-        options.webPreferences.nodeIntegration = false;
-        options.webPreferences.enableRemoteModule = true; //TODO: try to remove this by using IPC calls
+    createOtherOptions(index: number): BrowserWindowConstructorOptions {
+        return {
+            x: 1280,
+            y: 0,
+            width: 1280,
+            height: 1024,
+            minWidth: 600,
+            minHeight: 600,
+            resizable: true,
+            movable: true,
+            titleBarStyle: "default",
+            backgroundColor: "#FFFFFF",
+            title: `Multi Monitor #${ index + 1 }`,
+            webPreferences: {
+                contextIsolation: false,
+                nodeIntegration: false,
+                sandbox: false,
+                preload: path.join(__dirname, "../preload/Main.js")
+            }
+        };
     }
 }

@@ -1,6 +1,7 @@
 ﻿import { app } from "electron";
-// @ts-ignore
-import { IMultiMonitor, MultiMonitor } from "../../dist"; //import { IMultiMonitor, MultiMonitor } from "electron-multi-monitor"; //when using via npm
+import path from "path";
+import { pathToFileURL } from "url";
+import { IMultiMonitor, MultiMonitor } from "electron-multi-monitor";
 
 const numberOfWindowsToOpen = 2;
 
@@ -10,27 +11,27 @@ function onReady() {
     console.log("app ready");
 
     multiMonitor = MultiMonitor.instance;
-    
-    // const url = "https://google.com";
-    // const url = "about:blank";
-    const url = `file://${__dirname}/../app/index.html`;
-    
+
+    const url = pathToFileURL(path.join(__dirname, "../app/index.html")).toString();
+
     multiMonitor.openUrl(url, numberOfWindowsToOpen).then(() => {
-        console.log("Monitor windows are opened & loaded!");
+        console.log(`Monitor windows are opened & loaded! (${ multiMonitor?.monitors.length } windows)`);
+    }).catch((err) => {
+        console.error("Failed to open multi-monitor URL:", err);
     });
 }
 
-app.on('ready', onReady);
+app.whenReady().then(onReady);
 
-app.on('window-all-closed', function() {
-    if (process.platform !== 'darwin') {
+app.on("window-all-closed", function() {
+    if (process.platform !== "darwin") {
         app.quit();
     }
-    
+
     multiMonitor = null;
 });
 
-app.on('activate', function() {
+app.on("activate", function() {
     if (multiMonitor === null) {
         onReady();
     }
