@@ -1,0 +1,297 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Semver bump type'
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+          - prepatch
+          - preminor
+          - premajor
+          - prerelease
+      custom_version:
+        description: 'Optional explicit version (e.g. 2.0.0 or 2.0.0-beta.1); overrides release_type'
+        type: string
+        required: false
+        default: ''
+      dry_run:
+        description: 'Run checks and version bump without creating a branch or PR'
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+
+concurrency:
+  group: release-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare Release PR
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Verify branch
+        if: inputs.dry_run != true
+        env:
+          CURRENT_REF: ${{ github.ref }}
+        run: |
+          if [[ "$CURRENT_REF" != "refs/heads/main" ]]; then
+            echo "Releases must be prepared from the 'main' branch (current ref: ${CURRENT_REF})."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Optional: set a repo secret RELEASE_PAT (fine-grained PAT with Contents & Pull Requests read/write)
+          # if you want PRs opened by this workflow to auto-trigger CI without close/reopen or admin bypass.
+          token: ${{ secrets.RELEASE_PAT || github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check, test, and build
+        run: |
+          npm run ts
+          npm test
+          npm run build
+          npm run build-example
+          npm run build-example-app
+
+      - name: Bump version
+        id: version
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
+        run: |
+          OLD_VERSION="$(node -p "require('./package.json').version")"
+
+          CUSTOM_TRIMMED="$(printf '%s' "$CUSTOM_VERSION" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [[ -n "$CUSTOM_TRIMMED" ]]; then
+            if [[ "$CUSTOM_TRIMMED" == -* ]]; then
+              echo "Invalid custom_version: '$CUSTOM_TRIMMED'"
+              exit 1
+            fi
+            TARGET_VERSION="$CUSTOM_TRIMMED"
+          else
+            TARGET_VERSION="$RELEASE_TYPE"
+          fi
+
+          npm version "$TARGET_VERSION" --no-git-tag-version
+
+          NEW_VERSION="$(node -p "require('./package.json').version")"
+          TAG="v${NEW_VERSION}"
+          BRANCH="release/${TAG}"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists."
+            exit 1
+          fi
+
+          if [[ "$NEW_VERSION" == *-* ]]; then
+            NPM_TAG="next"
+          else
+            NPM_TAG="latest"
+          fi
+
+          {
+            echo "old_version=${OLD_VERSION}"
+            echo "version=${NEW_VERSION}"
+            echo "tag=${TAG}"
+            echo "branch=${BRANCH}"
+            echo "npm_tag=${NPM_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify package tarball
+        run: npm pack --dry-run
+
+      - name: Push release branch and open PR
+        if: inputs.dry_run != true
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+          OLD_VERSION: ${{ steps.version.outputs.old_version }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          NPM_TAG: ${{ steps.version.outputs.npm_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$BRANCH"
+          git add package.json package-lock.json
+          git commit -m "chore(release): ${TAG}"
+          git push --force origin "HEAD:${BRANCH}"
+
+          PR_TITLE="chore(release): ${TAG}"
+          PR_BODY=$(cat <<EOF
+          ## Release ${TAG}
+
+          - **Version:** \`${OLD_VERSION}\` → \`${VERSION}\`
+          - **npm dist-tag:** \`${NPM_TAG}\`
+
+          Merging this PR into \`main\` will automatically:
+          1. Run tests and builds
+          2. Publish \`electron-multi-monitor@${VERSION}\` to npm with provenance
+          3. Tag \`main\` with \`${TAG}\` and create the GitHub Release
+
+          > **Note:** If required CI checks do not start automatically (because the PR was opened with \`GITHUB_TOKEN\`), close and reopen this PR to trigger CI—or merge as a repository admin (the Release workflow already ran the full test and build suite).
+          EOF
+          )
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --base main --state open --json url --jq '.[0].url // ""')"
+          if [[ -n "$EXISTING_PR" ]]; then
+            gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$PR_BODY"
+            PR_URL="$EXISTING_PR"
+          else
+            PR_URL="$(gh pr create --base main --head "$BRANCH" --title "$PR_TITLE" --body "$PR_BODY")"
+          fi
+
+          echo "url=${PR_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Write job summary
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          OLD_VERSION: ${{ steps.version.outputs.old_version }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          NPM_TAG: ${{ steps.version.outputs.npm_tag }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          {
+            if [[ "$DRY_RUN" == "true" ]]; then
+              echo "## Release Dry Run"
+              echo "No branch or PR was created."
+            else
+              echo "## Release PR Ready: ${TAG}"
+              echo ""
+              echo "Merge the PR below into \`main\` to publish to npm and create the GitHub Release:"
+              echo "- **Pull Request:** ${PR_URL}"
+            fi
+            echo ""
+            echo "- **Version:** \`${OLD_VERSION}\` → \`${VERSION}\`"
+            echo "- **npm dist-tag:** \`${NPM_TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish to npm & GitHub Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check if version needs publishing
+        id: check
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v${VERSION}"
+
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists; skipping publish."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+            NPM_TAG="next"
+          else
+            IS_PRERELEASE="false"
+            NPM_TAG="latest"
+          fi
+
+          {
+            echo "should_publish=true"
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "npm_tag=${NPM_TAG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        if: steps.check.outputs.should_publish == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        if: steps.check.outputs.should_publish == 'true'
+        run: npm ci
+
+      - name: Type-check, test, and build
+        if: steps.check.outputs.should_publish == 'true'
+        run: |
+          npm run ts
+          npm test
+          npm run build
+          npm run build-example
+          npm run build-example-app
+
+      - name: Publish to npm
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          NPM_TAG: ${{ steps.check.outputs.npm_tag }}
+        # Uses npm Trusted Publishing (OIDC) via `id-token: write`.
+        # Do not set NODE_AUTH_TOKEN here unless switching away from OIDC to a granular access token.
+        run: npm publish --provenance --access public --tag "$NPM_TAG"
+
+      - name: Create GitHub Release and tag
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.check.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.check.outputs.is_prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          ARGS=(release create "$TAG" --target "$TARGET_SHA" --title "$TAG" --generate-notes)
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            ARGS+=(--prerelease)
+          fi
+          gh "${ARGS[@]}"
+
+      - name: Write job summary
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          TAG: ${{ steps.check.outputs.tag }}
+          NPM_TAG: ${{ steps.check.outputs.npm_tag }}
+        run: |
+          {
+            echo "## Published Release ${TAG}"
+            echo ""
+            echo "- **Version:** \`${VERSION}\`"
+            echo "- **Git Tag:** \`${TAG}\`"
+            echo "- **npm dist-tag:** \`${NPM_TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
