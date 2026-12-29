@@ -23,6 +23,9 @@ Overkill. But possible.
 
 <img src="misc/demo-10-monitor.gif" />
 
+### YouTube Multi-Monitor (Full Demo Project)
+Check out [youtube-multi-monitor](https://github.com/pvrobays/youtube-multi-monitor) for a complete demo application built with `electron-multi-monitor` and [electron-multi-monitor-react](https://github.com/pvrobays/electron-multi-monitor-react) — a two-window YouTube desktop app that lets you search and browse on Monitor 1 while playing videos full-window on Monitor 2 with synced playback controls.
+
 ## Getting Started
 You can always check out the code from the demo, found in the `example` folder.
 
